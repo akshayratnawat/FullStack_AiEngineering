@@ -117,6 +117,40 @@ uv run alembic upgrade head
 
 See [Backend setup](backend-setup.md) for the Alembic workflow.
 
+## 6. Keep a free project from pausing
+
+Supabase [pauses a Free plan project](https://supabase.com/docs/guides/platform/free-project-pausing) that gets too little database activity over 7 days. The workflow in `.github/workflows/supabase-keep-alive.yml` (at the repository root) reads one row id from `source_documents` four times a day. It lowers the risk of a pause but does not guarantee anything; paid projects are not paused for inactivity.
+
+**Set it up**
+
+1. In GitHub, open the repository's **Settings** → **Secrets and variables** → **Actions** and add two **repository secrets**:
+   - `SUPABASE_URL`: the Project URL, without `/rest/v1/` on the end.
+   - `SUPABASE_ANON_KEY`: the **publishable** key. Never the secret key.
+2. Get the workflow file onto the default branch (`main`). GitHub runs schedules only from there.
+3. Open **Actions** → **Keep Supabase Alive** → **Run workflow**. The log should show `HTTP 200`.
+
+**Check the same request from your machine** (PowerShell):
+
+```powershell
+$url = "https://<project-ref>.supabase.co"
+$key = "sb_publishable_..."
+curl.exe -i "$url/rest/v1/source_documents?select=id&limit=1" -H "apikey: $key"
+```
+
+Expect status `200` and the body `[]`. The list is empty because row-level security lets only signed-in users read this table.
+
+| Result | Likely cause |
+| ------ | ------------ |
+| `401` with "Invalid API key" | The key is wrong or belongs to another project |
+| `401` or `403` with "permission denied for table" | The anon role has no `SELECT` grant on the table. Don't switch to the secret key to get around it |
+| `404` | The URL ends in `/rest/v1/`, or the migrations have not been applied |
+| `540`, or the host does not respond | The project may be paused: resume it in the dashboard |
+
+**Keep an eye on it**
+
+- In a public repository, GitHub [turns off scheduled workflows](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows) after 60 days without repository activity. Turn it back on under **Actions** → **Keep Supabase Alive** → **Enable workflow**.
+- Check the run history about once a month, and act on any pause warning email from Supabase even if the runs are passing.
+
 ## Next steps
 
 - [Backend setup](backend-setup.md) — Python service + Supabase client

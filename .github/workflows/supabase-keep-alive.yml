@@ -1,0 +1,50 @@
+name: Keep Supabase Alive
+
+# Supabase pauses a Free plan project that gets too little database activity over 7 days.
+# This sends one small read to the database a few times a day. It lowers the risk of a
+# pause but does not guarantee anything.
+# Setup and testing: document-copilot/docs/guides/supabase-setup.md, section 6.
+
+on:
+  schedule:
+    # Four times a day (UTC). Minute 17 avoids the start of the hour, when GitHub is
+    # busiest and scheduled runs are most often delayed.
+    - cron: "17 2,8,14,20 * * *"
+  workflow_dispatch:
+
+# The job never touches the repository, so it gets no repository permissions.
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read one row id through the Supabase REST API
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          # The publishable (formerly anon) key. Never the secret / service_role key.
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::error::Add the SUPABASE_URL and SUPABASE_ANON_KEY repository secrets."
+            exit 1
+          fi
+
+          # Only the apikey header: a publishable key is not a JWT, so it must not be
+          # sent as a Bearer token. Row-level security hides every row from this key,
+          # so the expected answer is 200 with an empty list.
+          status=$(curl --silent --show-error --retry 3 --max-time 30 \
+            --output response.txt --write-out '%{http_code}' \
+            --header "apikey: $SUPABASE_ANON_KEY" \
+            "${SUPABASE_URL%/}/rest/v1/source_documents?select=id&limit=1")
+
+          echo "HTTP $status"
+
+          # The body is printed only on failure: this repo's logs are public.
+          if [ "$status" != "200" ]; then
+            cat response.txt
+            echo
+            echo "::error::Supabase answered HTTP $status instead of 200."
+            exit 1
+          fi
